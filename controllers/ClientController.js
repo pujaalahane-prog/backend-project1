@@ -832,7 +832,7 @@ exports.getClients = async (req, res) => {
       };
 
       // Numeric search
-     // Numeric search
+      // Numeric search
       if (search !== "" && Number.isFinite(Number(search))) {
         const number = Number(search);
 
@@ -856,13 +856,14 @@ exports.getClients = async (req, res) => {
       }
 
       // Parking Charges Search
-     
+
+      if (!isNaN(search)) {
         searchConditions.push({
           parkingCharges: Number(search),
         });
-     
+      }
 
-      
+      query.$or = searchConditions;
     }
 
     // ======================================================
@@ -872,8 +873,17 @@ exports.getClients = async (req, res) => {
     // ================= Filters =================
 
     // Property
+
+    // Property
     if (req.query.propertyId) {
-      query.propertyId = req.query.propertyId;
+      if (!mongoose.Types.ObjectId.isValid(req.query.propertyId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid Property ID",
+        });
+      }
+
+      query.propertyId = new mongoose.Types.ObjectId(req.query.propertyId);
     }
 
     // Property Location
@@ -1195,54 +1205,106 @@ exports.getClients = async (req, res) => {
     // ================= Count =================
 
     const totalRecords = await Client.countDocuments(query);
+    // ==========================================
+    // CLIENT SUMMARY AGGREGATION
+    // ==========================================
+
+    const summary = await Client.aggregate([
+      {
+        $match: {
+          ...query,
+
+          // Active clients only
+          "fnf.status": { $ne: "F&F Closed" },
+          isBookingCancelled: false,
+        },
+      },
+      {
+        $group: {
+          _id: null,
+
+          // Total Active Clients
+          totalActiveClientCount: {
+            $sum: 1,
+          },
+
+          // Total Monthly Rent
+          monthlyRentTotalAmount: {
+            $sum: {
+              $ifNull: ["$monthlyRent", 0],
+            },
+          },
+
+          // Total Deposit
+          depositTotalAmount: {
+            $sum: {
+              $ifNull: ["$depositAmount", 0],
+            },
+          },
+
+          // Total Current Due
+          currentDueTotalAmount: {
+            $sum: {
+              $ifNull: ["$latestRentHistory.currentDue", 0],
+            },
+          },
+        },
+      },
+    ]);
+
+    const {
+      totalActiveClientCount = 0,
+      monthlyRentTotalAmount = 0,
+      depositTotalAmount = 0,
+      currentDueTotalAmount = 0,
+    } = summary[0] || {};
 
     // ================= Data =================
-// ==========================================
-// DATA FETCH + PROPERTY-WISE BED NO SORTING
-// ==========================================
+    // ==========================================
+    // DATA FETCH + PROPERTY-WISE BED NO SORTING
+    // ==========================================
 
-let clients;
+    let clients;
 
-if (req.query.propertyId) {
-  // Fetch ALL matching clients of selected property
-  const allPropertyClients = await Client.find(query)
-    .populate("propertyId", "propertyCode propertyName propertyLocation")
-    .populate(
-      "bedId",
-      "bedCode roomNo bedNo monthlyRent depositAmount freeEbAsPerBed acRoom"
-    )
-    .populate("bedHistory.propertyId", "propertyCode propertyName")
-    .populate("bedHistory.bedId", "bedCode roomNo bedNo")
-    .sort({ createdAt: -1 });
+    if (req.query.propertyId) {
+      // Fetch ALL matching clients of selected property
+      const allPropertyClients = await Client.find(query)
+        .populate("propertyId", "propertyCode propertyName propertyLocation")
+        .populate(
+          "bedId",
+          "bedCode roomNo bedNo monthlyRent depositAmount freeEbAsPerBed acRoom",
+        )
+        .populate("bedHistory.propertyId", "propertyCode propertyName")
+        .populate("bedHistory.bedId", "bedCode roomNo bedNo")
+        .sort({ createdAt: -1 });
 
-  // Sort complete property data by numeric Bed No
-  allPropertyClients.sort((a, b) => {
-    const bedNoA = Number(a.bedId?.bedNo);
-    const bedNoB = Number(b.bedId?.bedNo);
+      // Sort complete property data by numeric Bed No
+      allPropertyClients.sort((a, b) => {
+        const bedNoA = Number(a.bedId?.bedNo);
+        const bedNoB = Number(b.bedId?.bedNo);
 
-    return (
-      (Number.isNaN(bedNoA) ? Infinity : bedNoA) -
-      (Number.isNaN(bedNoB) ? Infinity : bedNoB)
-    );
-  });
+        return (
+          (Number.isNaN(bedNoA) ? Infinity : bedNoA) -
+          (Number.isNaN(bedNoB) ? Infinity : bedNoB)
+        );
+      });
 
-  // Apply pagination AFTER sorting
-  clients = allPropertyClients.slice(skip, skip + limit);
-
-} else {
-  // Normal pagination and sorting for all other cases
-  clients = await Client.find(query)
-    .populate("propertyId", "propertyCode propertyName propertyLocation")
-    .populate(
-      "bedId",
-      "bedCode roomNo bedNo monthlyRent depositAmount freeEbAsPerBed acRoom"
-    )
-    .populate("bedHistory.propertyId", "propertyCode propertyName")
-    .populate("bedHistory.bedId", "bedCode roomNo bedNo")
-    .sort({ createdAt: -1 })
-    .skip(skip)
-    .limit(limit);
-}
+      // Apply pagination AFTER sorting
+      clients = allPropertyClients.slice(skip, skip + limit);
+    } else {
+      // Normal pagination and sorting for all other cases
+      clients = await Client.find(query)
+        .populate("propertyId", "propertyCode propertyName propertyLocation")
+        .populate(
+          "bedId",
+          "bedCode roomNo bedNo monthlyRent depositAmount freeEbAsPerBed acRoom",
+        )
+        .populate("bedHistory.propertyId", "propertyCode propertyName")
+        .populate("bedHistory.bedId", "bedCode roomNo bedNo")
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit);
+    }
     // Pagination AFTER sorting
     const paginatedClients = clients.slice(skip, skip + limit);
 
@@ -1350,6 +1412,11 @@ if (req.query.propertyId) {
       hasPrevPage: page > 1,
       count: clients.length,
       data: responseClients,
+      // Summary
+      totalActiveClientCount,
+      monthlyRentTotalAmount,
+      depositTotalAmount,
+      currentDueTotalAmount,
     });
   } catch (error) {
     console.error("Get Clients Error:", error);
@@ -2681,7 +2748,7 @@ exports.getClientsWithLatestRentHistory = async (req, res) => {
       ];
     }
 
-    // Filters
+
     // Filters
     if (req.query.propertyId) {
       if (!mongoose.Types.ObjectId.isValid(req.query.propertyId)) {
@@ -3743,11 +3810,11 @@ exports.getClientDocumentDashboardStats = async (req, res) => {
         $project: {
           client: {
             _id: "$_id",
-            clientName: "$clientName", // Change according to your Client schema
-            clientCode: "$clientCode", // Change according to your Client schema
+            clientName: "$fullName", // Change according to your Client schema
+            clientCode: "$callingNo", // Change according to your Client schema
             mobileNo: "$mobileNo", // Change according to your Client schema
             propertyCode: "$propertyCode",
-            agreementLastDate: "$agreementLastDate",
+            // agreementLastDate: "$agreementLastDate",
           },
           photo: hasFiles("photo"),
           aadhaarCard: hasFiles("aadhaarCard"),

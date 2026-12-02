@@ -19,6 +19,8 @@ const TicketSchema = new mongoose.Schema(
 
     title: String,
     description: String,
+    hindiTitle: String,
+    hindiDescription: String,
     targetDate: String,
     bedNo: String,
     roomNo: String,
@@ -29,7 +31,7 @@ const TicketSchema = new mongoose.Schema(
         role: String,
         uploadedBy: String,
         uploadedAt: String,
-      }
+      },
     ],
 
     customerImpacted: String,
@@ -92,7 +94,7 @@ const TicketSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
-  }
+  },
 );
 
 // Explicit indexes

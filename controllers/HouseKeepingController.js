@@ -4,16 +4,37 @@ const OptionsData = require("../models/options.model");
 const asyncHandler = require("../middleware/asyncHandler");
 
 const fetchHousekeepingData = asyncHandler(async (req, res) => {
+  const startTime = performance.now();
+
+  const timings = {};
+
+  const measure = async (name, promise) => {
+    const start = performance.now();
+    const result = await promise;
+
+    timings[name] = Number((performance.now() - start).toFixed(2));
+
+    return result;
+  };
   // 1. Fetch master data in parallel
-  const [master, notificationMaster, properties, records] = await Promise.all([
+ 
+const [master, notificationMaster, properties, records] = await Promise.all([
+  measure(
+    "Activity Master",
     OptionsData.findOne({
       categoryKey: "housekeppingactivities",
     }).lean(),
+  ),
 
+  measure(
+    "Notification Master",
     OptionsData.findOne({
       categoryKey: "housekeepingnotification",
     }).lean(),
+  ),
 
+  measure(
+    "Properties",
     Property.find(
       { status: "Active" },
       {
@@ -26,11 +47,23 @@ const fetchHousekeepingData = asyncHandler(async (req, res) => {
     )
       .sort({ propertyCode: 1 })
       .lean(),
+  ),
 
-    // Fetch existing housekeeping records
-    HousekeepingRecord.find({}).lean(),
-  ]);
+  measure("Housekeeping Records", HousekeepingRecord.find({}).lean()),
+]);
 
+// console.log("Total Records:", records.length);
+
+// console.log(
+//   "Total History Entries:",
+//   records.reduce((sum, record) => sum + (record.history?.length || 0), 0),
+// );
+
+// console.log("Total Properties:", properties.length);
+// console.log(
+//   "Total Activities:",
+//   master.items.filter((item) => item.isActive).length,
+// );
   // 2. Validate master data
   if (!master) {
     return res.status(404).json({
@@ -152,7 +185,13 @@ const fetchHousekeepingData = asyncHandler(async (req, res) => {
 
     return row;
   });
+//console.log("Housekeeping Query Timings:", timings);
 
+// console.log(
+//   "Housekeeping Total Time:",
+//   (performance.now() - startTime).toFixed(2),
+//   "ms",
+// );
   return res.status(200).json({
     success: true,
     headers,
